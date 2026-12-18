@@ -1497,7 +1497,8 @@ func replaysReasoning(model, host string) bool {
 }
 
 // withReasoningText gives each reasoning item in a Responses request that
-// carries no reasoning_text its summary as one, else noReasoning, and has
+// carries no reasoning_text its summary as one, moved out of the summary
+// field, else noReasoning, and has
 // each step that needs one lead with a reasoning item (reasonFirst), for an
 // upstream that wants the reasoning back (replaysReasoning). Codex sends an
 // item back as it got it: one from a turn magpie translated has only a
@@ -1505,8 +1506,10 @@ func replaysReasoning(model, host string) bool {
 // turn another model in a mixed group served may have no reasoning item at
 // all. DeepSeek refuses the whole request over any of them, and over an
 // empty reasoning_text, with "The `reasoning_text` in the thinking mode must
-// be passed back to the API" (#1104, #1592, #1822). A body with nothing to
-// give comes back byte for byte.
+// be passed back to the API" (#1104, #1592, #1822). The summary the text
+// moves out of goes empty, not left in: left in, the upstream had the same
+// words twice over, and a turn's thinking went out double (#10615). A body
+// with nothing to give comes back byte for byte.
 func withReasoningText(body []byte) []byte {
 	if !bodyHas(body, `"reasoning"`) && !bodyHas(body, `_call"`) &&
 		!bodyHas(body, `_output"`) {
@@ -1541,12 +1544,17 @@ func withReasoningText(body []byte) []byte {
 		for _, s := range it.Summary {
 			b.WriteString(s.Text)
 		}
-		if b.Len() == 0 {
-			b.WriteString(noReasoning)
-		}
 		var m map[string]json.RawMessage
 		if decodeJSONView(raw, &m) != nil {
 			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString(noReasoning)
+		} else {
+			// the summary was the text's only copy: it moves into the
+			// content the vendor reads, not left in the summary too, or
+			// the same words went twice over (#10615)
+			m["summary"] = json.RawMessage(`[]`)
 		}
 		m["content"], _ = json.Marshal([]map[string]string{{"type": "reasoning_text", "text": b.String()}})
 		if nb, err := marshalJSON(m); err == nil {
